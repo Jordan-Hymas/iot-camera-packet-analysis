@@ -31,7 +31,8 @@ from collections import defaultdict
 KNOWN_DEVICES = {
     "192.168.1.212": "MacBook-Pro-4 (capture host)",
     "192.168.1.241": "Phone",
-    "192.168.1.122": "Suspected Camera",
+    "192.168.1.197": "Camera (working unit)",
+    "192.168.1.122": "Camera (offline unit)",
     "192.168.1.1":   "Gateway",
     "192.168.1.135": "Unknown ASIX device",
 }
@@ -498,7 +499,7 @@ def build_endpoint_summary(connections: list[dict]) -> dict:
 
         # Only count traffic FROM known camera / phone
         device = None
-        if src in ("192.168.1.122", "192.168.1.241"):
+        if src in ("192.168.1.122", "192.168.1.197", "192.168.1.241"):
             device = KNOWN_DEVICES[src]
         else:
             continue

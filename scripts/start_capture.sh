@@ -16,7 +16,7 @@ set -euo pipefail
 
 # --- Configuration ---
 IFACE="en0"
-CAM_IP="192.168.1.122"
+CAM_IP="192.168.1.197"
 PHONE_IP="192.168.1.241"
 GATEWAY_IP="192.168.1.1"
 MACBOOK_IP="192.168.1.212"
