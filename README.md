@@ -1,29 +1,80 @@
 # IoT Camera Packet Analysis
 
 Passive traffic capture and protocol analysis for an IoT camera on a controlled lab network.
+All devices are owned. Passive observation only — no exploitation, no credential attacks.
 
-**Scope:** All devices are owned and operated by the researcher. This workflow is passive observation only — no exploitation, no credential attacks, no destructive actions.
+**Client repo:** `iot-camera-client` (implementation based on findings here)
 
 ---
 
 ## Network Environment
 
-| Role | IP | Hostname / Note |
+| Role | IP | Note |
 |---|---|---|
 | Capture host | `192.168.1.212` | MacBook-Pro-4 |
-| Phone | `192.168.1.241` | iOS/Android running camera app |
-| Suspected camera | `192.168.1.122` | IoT IP camera under analysis |
-| Gateway | `192.168.1.1` | Home router |
-| Unknown ASIX device | `192.168.1.135` | Observed on network — identity unknown |
+| Phone | `192.168.1.241` | Running vendor camera app |
+| Camera | `192.168.1.122` | IoT IP camera under analysis |
+| Gateway | `192.168.1.1` | Ubiquiti UniFi |
 
-**SSID:** `iot-network`
-**Capture interface:** `en0`
+**SSID:** `iot-network` | **Capture interface:** `en0`
 
 ---
 
-## Prior Discovery Context
+## Confirmed Findings
 
-Bettercap was previously used on this network for **host discovery only** (passive ARP observation). The five IPs above were identified during that session. Bettercap is **not required** for this workflow and **not used** in any of the scripts here. All future automation is passive capture and offline analysis only.
+### Camera Identity
+
+| Field | Value | Evidence |
+|---|---|---|
+| MAC | `50:49:56:0B:90:0E` | nmap ARP probe |
+| Full UID | `FTYD757774ICOSN` | QR code |
+| Username | `admin` | QR code |
+| Password | `admin` | QR code |
+| UID formula | `FTYD` + `decimal(uint24(mac_last3))` + `ICOSN` | reverse-engineered |
+| Local port | `32108` UDP | capture + nmap |
+| Relay port | `32100` UDP | outbound traffic |
+
+### Protocol
+
+- Magic byte `0xf1` — present in every packet
+- Header: `[magic][cmd][len_hi][len_lo][payload...]` (big-endian length)
+- Camera contacts three relay servers simultaneously on port 32100: Alibaba Cloud (`146.56.226.66`, `170.106.50.82`) and AWS eu-central-1 (`35.156.204.247`)
+- **Architecture is relay-only** — zero open TCP ports, no RTSP, no HTTP, no ONVIF locally
+
+### Confirmed Packets (exact hex)
+
+```
+Phone → broadcast discovery (cmd 0x36):
+  f13600144654594400000000000b900e49434f534e000000
+
+Phone → ping (cmd 0x30):
+  f1300000
+
+Camera → relay registration (cmd 0x10):
+  f11000284654594400000000000b900e49434f534e0000000800020100006c7d7a01a8c00000000000000000
+```
+
+### Confirmed Handshake Sequence
+
+| Cmd | Sender | Payload | Status |
+|---|---|---|---|
+| `0x36` | phone → camera | DEVICE_IDENTITY (20 bytes) | Confirmed |
+| `0x21` | camera → phone | `fc000000` | Confirmed |
+| `0x30` | phone → camera | empty | Confirmed |
+| `0x41` | camera → phone | DEVICE_IDENTITY (20 bytes) | Confirmed |
+| `0x42` | phone → camera | DEVICE_IDENTITY (20 bytes) | Confirmed |
+| `0x43` | camera → phone | unknown | Speculative — tried, did not advance session |
+
+### Confirmed Absent
+
+| Feature | Result |
+|---|---|
+| Open TCP ports | None — nmap SYN scan confirmed |
+| RTSP (554) | Not open |
+| HTTP API (80, 8080) | Not open |
+| ONVIF (3702) | Not open |
+| Local video stream | None observed — relay-only architecture |
+| TLS on relay connection | None — SNI extraction empty |
 
 ---
 
@@ -32,151 +83,81 @@ Bettercap was previously used on this network for **host discovery only** (passi
 ```
 iot-camera-packet-analysis/
   README.md                  — this file
+  confirmed_facts.md         — single source of truth, confirmed evidence only
   notes.md                   — researcher notes and hypotheses
-  captures/                  — raw .pcapng files (timestamped, never deleted)
+  captures/                  — raw .pcapng files (never deleted)
   analysis/                  — markdown reports from each analysis run
   scripts/
     check_env.sh             — verify tools and interface availability
     start_capture.sh         — begin passive capture (full + filtered)
-    stop_capture.sh          — stop capture and report file locations
+    stop_capture.sh          — stop capture and report file sizes
     analyze_capture.py       — parse pcapng, produce JSON + markdown report
     scan_camera.sh           — conservative nmap recon of camera IP
   output/
-    dns_summary.json         — DNS queries and resolved domains
-    endpoint_summary.json    — remote IPs contacted by camera and phone
-    ports_services.json      — destination ports with protocol guesses + nmap results
-    timeline.json            — chronological connection and DNS events
-    nmap_<ts>.xml            — raw nmap XML
-    nmap_<ts>.txt            — human-readable nmap output
+    dns_summary.json
+    endpoint_summary.json
+    ports_services.json
+    timeline.json
+    nmap_<ts>.xml / .txt
 ```
 
 ---
 
 ## Prerequisites
 
-| Tool | Required | Install |
-|---|---|---|
-| `tshark` | Required (capture + analysis) | `brew install wireshark` |
-| `tcpdump` | Fallback if no tshark | pre-installed on macOS |
-| `nmap` | Required (scan_camera.sh) | `brew install nmap` |
-| `python3` | Required (analysis) | pre-installed on macOS |
-| `wireshark` | Optional (manual review) | `brew install --cask wireshark` |
-
-`tshark` is the preferred parser. `tcpdump` is used as a fallback for capture only — `analyze_capture.py` requires `tshark` to parse.
+| Tool | Install |
+|---|---|
+| `tshark` | `brew install wireshark` |
+| `nmap` | `brew install nmap` |
+| `python3` | pre-installed on macOS |
 
 ### Capture Permissions (macOS)
 
-Packet capture on macOS requires either `sudo` or membership in the `access_bpf` group.
-
 ```bash
-# Option A: run capture scripts with sudo (simplest)
+# Option A: sudo (simplest)
 sudo bash scripts/start_capture.sh
 
-# Option B: add yourself to access_bpf group (persistent)
+# Option B: persistent group membership
 sudo dseditgroup -o edit -a "$USER" -t user access_bpf
-# then log out and back in
+# log out and back in
 ```
 
 ---
 
-## Operator Workflow
-
-### 0. One-time setup
+## Workflow
 
 ```bash
-cd iot-camera-packet-analysis
+# 1. Verify environment
 bash scripts/check_env.sh
-```
 
-Verify all tools pass. Fix any failures before proceeding.
-
-### 1. Start capture (before opening the camera app)
-
-```bash
+# 2. Start capture (before opening phone app)
 sudo bash scripts/start_capture.sh
-```
 
-This starts two background captures:
-- `captures/full_<ts>.pcapng` — everything on `en0`
-- `captures/filtered_<ts>.pcapng` — traffic filtered to known IPs + DNS
+# 3. On phone: open app, open live view, navigate around, close app
 
-### 2. Trigger actions in the app
-
-On your phone, open the camera app and perform each action deliberately, with a pause between each:
-- Open live view
-- Take a snapshot
-- Review recorded footage
-- Change a setting
-- Close the app
-
-This creates distinct traffic patterns that the analysis script can surface.
-
-### 3. Stop capture
-
-```bash
+# 4. Stop capture
 sudo bash scripts/stop_capture.sh
-```
 
-Prints the paths to both capture files. Capture files are **never deleted** by any script.
+# 5. Analyse
+python3 scripts/analyze_capture.py --file captures/filtered_<ts>.pcapng
 
-### 4. Run analysis
+# 6. Review
+cat analysis/report_<ts>.md
 
-```bash
-python3 scripts/analyze_capture.py --file captures/filtered_<timestamp>.pcapng
-```
-
-Produces:
-- `output/dns_summary.json`
-- `output/endpoint_summary.json`
-- `output/ports_services.json`
-- `output/timeline.json`
-- `analysis/report_<ts>.md`
-
-### 5. Optional: Camera recon scan
-
-```bash
-sudo bash scripts/scan_camera.sh
-# or with explicit target:
+# 7. Optional camera scan
 sudo bash scripts/scan_camera.sh 192.168.1.122
 ```
 
-Performs a conservative TCP SYN scan of the camera IP.
-**No login attempts. No exploit checks. No brute force.**
+---
 
-### 6. Review outputs
+## Next Capture Target
 
-```bash
-cat analysis/report_<ts>.md           # start here — human summary
-cat output/dns_summary.json           # domains contacted
-cat output/endpoint_summary.json      # cloud vs local traffic breakdown
-cat output/ports_services.json        # open ports + service guesses
-# open captures/filtered_<ts>.pcapng in Wireshark for manual inspection
-```
+Capture port 32100 relay traffic while the phone app is successfully showing live view.
+This will reveal the relay session authentication sequence and video stream request format,
+which is needed to implement `client/stream.py` in the `iot-camera-client` repo.
 
 ---
 
-## What the analysis looks for
+## Legal
 
-- DNS queries and resolved cloud hostnames
-- Remote IPs contacted by the camera and phone (cloud relay vs local)
-- RTSP (port 554/8554) — local video streaming
-- ONVIF / WS-Discovery (port 3702/37020) — camera discovery protocol
-- mDNS / Zeroconf (port 5353) — local service advertisements
-- SSDP / UPnP (port 1900) — device discovery
-- HTTP API traffic (unencrypted, if any)
-- TLS/HTTPS to cloud endpoints (domain via SNI if visible)
-- Proprietary DVR protocols (port 34567/37777 — common on Dahua/EZVIZ)
-
----
-
-## Repository Boundary
-
-This repository is for **passive capture and packet analysis only**.
-
-A future separate repository may implement a clean-room client or local integration based on lawful findings from this analysis. That work belongs in a different repo to maintain a clear separation between observation and implementation.
-
----
-
-## Legal Note
-
-This project analyses network traffic on devices and infrastructure owned by the researcher. No third-party systems are targeted. No credentials are extracted or replayed. No exploits are used. All capture is passive.
+Owned devices only. Lab network `iot-network`. Passive capture. No exploitation.
