@@ -100,14 +100,44 @@ Offset  Bytes           Value             Field
 - Phone discovery broadcast interval: approximately every 7 seconds
 - Pattern is consistent with NAT hole-punch keep-alive to maintain relay registration
 
+## Full Camera UID (discovered 2026-03-15 from 0x11 broadcast)
+
+The camera broadcasts a second, non-0xf1 protocol on port 32108 (magic byte `0x11`).
+This broadcast contains the full device UID:
+
+```
+FTYD GUXE646665HBNRO
+```
+
+- `FTYD`          — 4-byte prefix, matches uid_field in 0xf1 packets
+- `GUXE646665HBNRO` — 15-character unique device ID (probable Reolink UID format)
+
+The 0x11 broadcast header: `11 0a ff 0e 90 00 ff ff ...`  (magic=0x11, not 0xf1)
+
+## Handshake Commands Confirmed (from intercept session 2026-03-15)
+
+| Cmd | Sender | Payload | Confirmed |
+|-----|--------|---------|-----------|
+| 0x36 | phone → camera | DEVICE_IDENTITY (20 bytes) | YES |
+| 0x21 | camera → phone | `fc000000` (4 bytes) | YES |
+| 0x30 | phone → camera | empty | YES |
+| 0x41 | camera → phone | DEVICE_IDENTITY (20 bytes) | YES |
+| 0x42 | phone → camera | DEVICE_IDENTITY (20 bytes) | YES — new, captured in intercept |
+| 0x43 | camera → phone | unknown | SPECULATIVE — 0x43 attempted, did not advance session |
+
+## Critical Architecture Finding
+
+**The real camera ignores broadcast 0x36 packets from the phone** — verified in original capture.
+No `f1 21` from camera to phone exists in the `filtered_20260315_222013.pcapng` capture.
+The camera uses cloud relay (port 32100) exclusively for sessions and video.
+Local port 32108 responds to UNICAST discovery but video traffic goes via relay.
+
 ## Unknown / Unconfirmed
 
-- Full camera UID (only "FTYD" prefix observed — may be truncated or complete)
-- Identity of "ICOSN" brand string — not a known retail camera brand
-- Authentication mechanism
-- Video stream request command format
-- Protocol commands above layer 2 of the P2P handshake
-- Whether local direct video (bypassing relay) is possible
+- Correct response to cmd 0x42 (0x43 attempted — phone restarted session, did not advance)
+- Authentication mechanism for relay sessions
+- Video stream request command format (needs relay traffic capture during live view)
+- Whether local direct video is possible at all (likely NO — relay-only architecture)
 
 ---
 
