@@ -17,6 +17,7 @@ Usage:
 
 import argparse
 import json
+import struct
 import subprocess
 import sys
 import re
@@ -38,6 +39,35 @@ KNOWN_DEVICES = {
 LOCAL_SUBNET_PREFIX = "192.168.1."
 
 # Ports of particular interest for IoT / camera analysis
+# Relay server IPs (confirmed from capture)
+RELAY_SERVERS = {
+    "146.56.226.66":  "Alibaba Cloud relay",
+    "170.106.50.82":  "Alibaba Cloud relay",
+    "35.156.204.247": "AWS eu-central-1 relay",
+}
+RELAY_PORT = 32100
+
+# 0xf1 relay command names (confirmed + speculative)
+RELAY_CMD_NAMES = {
+    0x00: "HELLO",
+    0x01: "HELLO_ACK",           # relay echoes our external IP:port back
+    0x08: "HELLO_ACK2",
+    0x10: "RELAY_REGISTER",      # camera registers its local address
+    0x11: "RELAY_REGISTER_ACK",  # relay acknowledges registration; status=00000000 means offline
+    0x20: "PUNCH",
+    0x21: "DISCOVERY_ACK",
+    0x28: "PUNCH_ACK",
+    0x30: "PING",
+    0x36: "DISCOVERY",
+    0x40: "PUNCH_TO",            # relay gives us peer's LAN or WAN address to punch to
+    0x41: "PING_ACK",
+    0x42: "SESSION_CONF",
+    0x43: "SESSION_READY",
+    0xd0: "AV_OPEN",
+    0xd8: "AV_OPEN_ACK",
+    0xf0: "CLOSE",
+}
+
 PROTOCOL_PORT_MAP = {
     80:   "HTTP",
     443:  "HTTPS",
@@ -250,6 +280,163 @@ def extract_ssdp_mdns(pcap_file: str) -> dict:
         print(f"  {proto_filter.upper()}: {count} packets")
 
     return results
+
+
+def decode_f1_packet(hex_payload: str) -> dict:
+    """
+    Decode a single 0xf1 protocol packet from hex.
+    Returns dict with cmd, cmd_name, payload_hex, and decoded address block if present.
+    """
+    try:
+        raw = bytes.fromhex(hex_payload)
+    except ValueError:
+        return {"error": "invalid hex"}
+
+    if len(raw) < 4 or raw[0] != 0xf1:
+        return {"error": f"not f1 packet (magic=0x{raw[0]:02x})"}
+
+    cmd = raw[1]
+    length = struct.unpack(">H", raw[2:4])[0]
+    payload = raw[4:4 + length]
+
+    result = {
+        "cmd":      f"0x{cmd:02x}",
+        "cmd_name": RELAY_CMD_NAMES.get(cmd, f"UNKNOWN_0x{cmd:02x}"),
+        "payload_hex": payload.hex(),
+        "payload_len": length,
+    }
+
+    # Decode address block (cmd 0x01 and 0x40 share same 16-byte format)
+    # Format: [0002][port_le_2][ip_le_4][zeros_8]
+    if cmd in (0x01, 0x40) and len(payload) >= 8:
+        try:
+            port = struct.unpack("<H", payload[2:4])[0]
+            ip_bytes = payload[4:8]
+            ip_str = ".".join(str(b) for b in reversed(ip_bytes))
+            result["address"] = {
+                "ip":   ip_str,
+                "port": port,
+                "note": (
+                    "our external IP:port (relay reflection)" if cmd == 0x01
+                    else "peer address for NAT punch-through"
+                ),
+            }
+        except Exception:
+            pass
+
+    # Decode cmd 0x11 status
+    if cmd == 0x11 and len(payload) >= 4:
+        status = struct.unpack(">I", payload[:4])[0]
+        result["status"] = status
+        result["status_note"] = (
+            "camera offline / not registered" if status == 0
+            else f"status=0x{status:08x}"
+        )
+
+    return result
+
+
+def extract_relay_traffic(pcap_file: str) -> list[dict]:
+    """
+    Extract all UDP packets on port 32100 (relay port) and decode 0xf1 frames.
+    Produces per-packet records with full field decoding.
+    """
+    print("\n[*] Extracting relay traffic (UDP port 32100)...")
+    fields = [
+        "-e", "frame.time_epoch",
+        "-e", "ip.src",
+        "-e", "ip.dst",
+        "-e", "udp.srcport",
+        "-e", "udp.dstport",
+        "-e", "udp.payload",
+    ]
+    output = run_tshark([
+        "-r", pcap_file,
+        "-Y", f"udp.port == {RELAY_PORT}",
+        "-T", "fields",
+        "-E", "separator=|",
+        "-E", "quote=d",
+        "-E", "header=n",
+    ] + fields)
+
+    records = []
+    for line in output.splitlines():
+        parts = [p.strip('"') for p in line.split("|")]
+        if len(parts) < 6:
+            continue
+        ts, src, dst, sport, dport, payload_hex = parts
+        if not payload_hex:
+            continue
+
+        # tshark outputs payload with colons: "f1:36:00:14:..."
+        hex_clean = payload_hex.replace(":", "")
+
+        rec = {
+            "timestamp": ts,
+            "src":       src,
+            "dst":       dst,
+            "src_port":  int(sport) if sport else None,
+            "dst_port":  int(dport) if dport else None,
+            "raw":       hex_clean,
+            "src_label": KNOWN_DEVICES.get(src, RELAY_SERVERS.get(src, src)),
+            "dst_label": KNOWN_DEVICES.get(dst, RELAY_SERVERS.get(dst, dst)),
+        }
+
+        decoded = decode_f1_packet(hex_clean)
+        rec["decoded"] = decoded
+        records.append(rec)
+
+    print(f"  Found {len(records)} relay packets.")
+    return records
+
+
+def summarise_relay_sessions(relay_records: list[dict]) -> dict:
+    """
+    Group relay packets by direction and peer, extract key events.
+    Returns a structured summary suitable for the report.
+    """
+    summary: dict = {
+        "total_packets": len(relay_records),
+        "relay_servers_seen": [],
+        "cmd_counts": defaultdict(int),
+        "sessions": [],
+        "punch_to_addresses": [],
+        "our_external_address": None,
+        "camera_offline_confirmed": False,
+    }
+
+    servers_seen = set()
+    for rec in relay_records:
+        src, dst = rec["src"], rec["dst"]
+        decoded  = rec.get("decoded", {})
+        cmd_name = decoded.get("cmd_name", "?")
+        summary["cmd_counts"][cmd_name] += 1
+
+        # Track relay servers
+        for ip in (src, dst):
+            if ip in RELAY_SERVERS:
+                servers_seen.add(ip)
+
+        # Our external address from 0x01 response
+        if decoded.get("cmd") == "0x01" and "address" in decoded:
+            summary["our_external_address"] = decoded["address"]
+
+        # Camera offline status from 0x11
+        if decoded.get("cmd") == "0x11" and decoded.get("status") == 0:
+            summary["camera_offline_confirmed"] = True
+
+        # Punch-to addresses from 0x40
+        if decoded.get("cmd") == "0x40" and "address" in decoded:
+            entry = {
+                "from_relay": src if src in RELAY_SERVERS else dst,
+                **decoded["address"],
+            }
+            if entry not in summary["punch_to_addresses"]:
+                summary["punch_to_addresses"].append(entry)
+
+    summary["relay_servers_seen"] = sorted(servers_seen)
+    summary["cmd_counts"] = dict(summary["cmd_counts"])
+    return summary
 
 
 def extract_rtsp(pcap_file: str) -> list[dict]:
@@ -478,6 +665,7 @@ def build_markdown_report(
     rtsp_records: list[dict],
     discovery: dict,
     http_records: list[dict],
+    relay_summary: dict,
     pcap_file: str,
     run_ts: str,
 ) -> str:
@@ -595,6 +783,54 @@ def build_markdown_report(
         f"",
         f"---",
         f"",
+        f"## Relay Traffic (UDP port 32100)",
+        f"",
+        f"**Total relay packets:** {relay_summary.get('total_packets', 0)}",
+        f"",
+    ]
+
+    if relay_summary.get("total_packets", 0) == 0:
+        lines.append("_No relay traffic observed in this capture._")
+        lines.append("")
+        lines.append("> **Tip:** To capture relay traffic, filter port 32100 during live view in the camera app.")
+    else:
+        servers = relay_summary.get("relay_servers_seen", [])
+        lines.append(f"**Relay servers active:** {', '.join(servers) if servers else 'none'}")
+        lines.append(f"")
+
+        ext = relay_summary.get("our_external_address")
+        if ext:
+            lines.append(f"**Our external IP:port (relay reflection):** `{ext['ip']}:{ext['port']}`")
+            lines.append(f"")
+
+        if relay_summary.get("camera_offline_confirmed"):
+            lines.append(f"**Camera status:** OFFLINE / not registered on relay at time of capture")
+            lines.append(f"")
+
+        punch_addrs = relay_summary.get("punch_to_addresses", [])
+        if punch_addrs:
+            lines.append(f"**Punch-to addresses returned by relay (cmd 0x40):**")
+            lines.append(f"")
+            lines.append(f"| Relay | IP | Port | Note |")
+            lines.append(f"|---|---|---|---|")
+            for a in punch_addrs:
+                known = KNOWN_DEVICES.get(a["ip"], RELAY_SERVERS.get(a["ip"], "unknown"))
+                lines.append(f"| {a.get('from_relay','?')} | `{a['ip']}` | {a['port']} | {known} |")
+            lines.append(f"")
+
+        cmd_counts = relay_summary.get("cmd_counts", {})
+        if cmd_counts:
+            lines.append(f"**Command breakdown:**")
+            lines.append(f"")
+            lines.append(f"| Command | Count |")
+            lines.append(f"|---|---|")
+            for cmd, count in sorted(cmd_counts.items(), key=lambda x: x[1], reverse=True):
+                lines.append(f"| `{cmd}` | {count} |")
+            lines.append(f"")
+
+    lines += [
+        f"---",
+        f"",
         f"## Cloud Relay Assessment",
         f"",
         cloud_relay_assessment(endpoint_summary),
@@ -670,6 +906,7 @@ def main():
     http_records    = extract_http(str(pcap_path))
     rtsp_records    = extract_rtsp(str(pcap_path))
     discovery       = extract_ssdp_mdns(str(pcap_path))
+    relay_records   = extract_relay_traffic(str(pcap_path))
 
     # --- Analysis ---
     print("\n[*] Building summaries...")
@@ -677,6 +914,7 @@ def main():
     endpoint_summary = build_endpoint_summary(connections)
     port_summary     = build_port_summary(connections)
     timeline         = build_timeline(connections, dns_records)
+    relay_summary    = summarise_relay_sessions(relay_records)
 
     # --- Write JSON outputs ---
     outputs = {
@@ -684,6 +922,10 @@ def main():
         output_dir / "endpoint_summary.json": endpoint_summary,
         output_dir / "ports_services.json":   port_summary,
         output_dir / "timeline.json":         timeline,
+        output_dir / "relay_sessions.json":   {
+            "summary": relay_summary,
+            "packets": relay_records,
+        },
     }
     for path, data in outputs.items():
         path.write_text(json.dumps(data, indent=2, default=str))
@@ -693,6 +935,7 @@ def main():
     report = build_markdown_report(
         dns_summary, endpoint_summary, port_summary,
         rtsp_records, discovery, http_records,
+        relay_summary,
         str(pcap_path), run_ts,
     )
     report_path = analysis_dir / f"report_{run_ts}.md"
@@ -707,6 +950,16 @@ def main():
     print(f"  RTSP records           : {len(rtsp_records)}")
     print(f"  mDNS packets           : {discovery.get('mdns_packets', 0)}")
     print(f"  SSDP packets           : {discovery.get('ssdp_packets', 0)}")
+    print(f"  Relay packets (p32100) : {len(relay_records)}")
+    if relay_summary.get("our_external_address"):
+        ext = relay_summary["our_external_address"]
+        print(f"  Our external address   : {ext['ip']}:{ext['port']}")
+    if relay_summary.get("camera_offline_confirmed"):
+        print(f"  Camera status          : OFFLINE (cmd 0x11 status=0 received)")
+    if relay_summary.get("punch_to_addresses"):
+        for a in relay_summary["punch_to_addresses"]:
+            known = KNOWN_DEVICES.get(a["ip"], RELAY_SERVERS.get(a["ip"], "unknown"))
+            print(f"  Punch-to addr          : {a['ip']}:{a['port']} ({known})")
     print("=" * 60)
 
 

@@ -132,12 +132,68 @@ No `f1 21` from camera to phone exists in the `filtered_20260315_222013.pcapng` 
 The camera uses cloud relay (port 32100) exclusively for sessions and video.
 Local port 32108 responds to UNICAST discovery but video traffic goes via relay.
 
+## Relay Server Response Protocol (confirmed 2026-03-16 from relay probe)
+
+All relay response payloads (cmd 0x01, 0x40) share a common 16-byte address block format:
+
+```
+Offset  Bytes       Value                   Field
+0-1     00 02       type/flags              always 0x0002 in observed responses
+2-3     XX XX       port (little-endian)    UDP port
+4-7     XX XX XX XX IP (little-endian)      IPv4 address
+8-15    00 * 8      padding
+```
+
+### cmd=0x01 — Relay Hello ACK (response to f1 00)
+Relay echoes our own external IP and port back (STUN-like reflection).
+```
+Example: f10100100002a0c34b1c7eae0000000000000000
+  port = 0xc3a0 (LE) = 50080   (our UDP source port as seen by relay)
+  IP   = 4b1c7eae  (LE) = 174.126.28.75  (our WAN/public IP)
+```
+Confirmed: relay at 146.56.226.66 and 170.106.50.82 both respond.
+AWS relay 35.156.204.247 did NOT respond — camera not registered there.
+
+### cmd=0x11 — Connect ACK (response to f1 10)
+```
+Example: f111000400000000
+  payload = 00000000 = status code 0
+```
+Status `00000000` = camera UID not currently registered / camera offline.
+The tested camera (192.168.1.122) was offline at time of probe (2026-03-16).
+
+### cmd=0x40 — Punch-To address (relay sends two: LAN + WAN)
+Relay sends two 0x40 packets: one with peer's LAN address, one with WAN address.
+When camera is offline, relay returns the PHONE's address instead (stale registration).
+```
+Packet 1 (LAN): f140001000020000f101a8c00000000000000000
+  port = 0      IP (LE) = 192.168.1.241  = Phone LAN IP
+
+Packet 2 (WAN): f1400010000212ae4b1c7eae0000000000000000
+  port = 0xae12 (LE) = 44562   IP (LE) = 174.126.28.75  (shared WAN IP — same network)
+```
+When camera IS online and registered: relay will return camera's LAN + WAN addresses instead.
+
+### Our WAN/Public IP (confirmed 2026-03-16)
+`174.126.28.75` — confirmed from relay's 0x01 echo response.
+
+## Camera Identity from QR Code (confirmed 2026-03-15)
+
+| Field | Value |
+|---|---|
+| Full UID | `FTYD757774ICOSN` |
+| Username | `admin` |
+| Password | `admin` |
+| QR format | `3;{UID};{user};{pass}` |
+| UID formula | `FTYD` + `decimal(uint24(mac_last3))` + `ICOSN` |
+| MAC formula | `50:49:56:0B:90:0E` → last3 = `0x0B900E` = 757774 → `FTYD757774ICOSN` |
+
 ## Unknown / Unconfirmed
 
 - Correct response to cmd 0x42 (0x43 attempted — phone restarted session, did not advance)
-- Authentication mechanism for relay sessions
-- Video stream request command format (needs relay traffic capture during live view)
-- Whether local direct video is possible at all (likely NO — relay-only architecture)
+- Relay auth mechanism — f1 14 sent with plaintext and MD5 creds, no relay response. Auth may happen after punch-through, not at hello stage.
+- Video stream request command format — needs capture of port 32100 traffic during successful live view on a WORKING camera
+- Exact relay sequence when camera IS online — need to probe again with a working camera
 
 ---
 
