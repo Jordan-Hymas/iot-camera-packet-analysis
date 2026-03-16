@@ -57,12 +57,13 @@ for PID in "$FULL_PID" "$FILTERED_PID"; do
     fi
 done
 
-# --- Verify files ---
+# --- Verify files and fix permissions so analyze script can read without sudo ---
 echo ""
 info "Checking capture files..."
 for FILE in "$FULL_CAPTURE" "$FILTERED_CAPTURE"; do
     if [[ -f "$FILE" ]]; then
         SIZE=$(du -sh "$FILE" | awk '{print $1}')
+        chmod 644 "$FILE"
         info "Saved: $FILE  ($SIZE)"
     else
         info "WARNING: Expected file not found: $FILE"
