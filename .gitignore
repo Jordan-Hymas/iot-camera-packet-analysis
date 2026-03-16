@@ -1,0 +1,25 @@
+# Capture files — can be large, keep local only
+captures/*.pcapng
+captures/*.pcap
+captures/.capture_pids_*
+captures/.last_session
+
+# nmap outputs contain live network data — keep local
+output/nmap_*.xml
+output/nmap_*.txt
+
+# Analysis outputs are derived — optional to commit
+# Comment these lines out if you want to commit reports
+output/dns_summary.json
+output/endpoint_summary.json
+output/ports_services.json
+output/timeline.json
+analysis/report_*.md
+
+# OS junk
+.DS_Store
+**/.DS_Store
+
+# Python
+__pycache__/
+*.pyc
