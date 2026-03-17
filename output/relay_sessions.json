@@ -1,0 +1,180 @@
+{
+  "summary": {
+    "total_packets": 8,
+    "relay_servers_seen": [
+      "170.106.50.82"
+    ],
+    "cmd_counts": {
+      "PUNCH": 2,
+      "DISCOVERY_ACK": 2,
+      "PUNCH_TO": 4
+    },
+    "sessions": [],
+    "punch_to_addresses": [
+      {
+        "from_relay": "170.106.50.82",
+        "ip": "192.168.1.157",
+        "port": 32108,
+        "note": "peer address for NAT punch-through"
+      },
+      {
+        "from_relay": "170.106.50.82",
+        "ip": "174.126.28.75",
+        "port": 32108,
+        "note": "peer address for NAT punch-through"
+      }
+    ],
+    "our_external_address": null,
+    "camera_offline_confirmed": false
+  },
+  "packets": [
+    {
+      "timestamp": "1773681924.015256000",
+      "src": "192.168.1.197",
+      "dst": "170.106.50.82",
+      "src_port": 58366,
+      "dst_port": 32100,
+      "raw": "f12000244654594400000000000b9db154514b5946000000000200004ee97f0a0000000000000000",
+      "src_label": "Camera (working unit)",
+      "dst_label": "Alibaba Cloud relay",
+      "decoded": {
+        "cmd": "0x20",
+        "cmd_name": "PUNCH",
+        "payload_hex": "4654594400000000000b9db154514b5946000000000200004ee97f0a0000000000000000",
+        "payload_len": 36
+      }
+    },
+    {
+      "timestamp": "1773681924.015324000",
+      "src": "192.168.1.197",
+      "dst": "170.106.50.82",
+      "src_port": 58366,
+      "dst_port": 32100,
+      "raw": "f12000244654594400000000000b9db154514b5946000000000200004ee97f0a0000000000000000",
+      "src_label": "Camera (working unit)",
+      "dst_label": "Alibaba Cloud relay",
+      "decoded": {
+        "cmd": "0x20",
+        "cmd_name": "PUNCH",
+        "payload_hex": "4654594400000000000b9db154514b5946000000000200004ee97f0a0000000000000000",
+        "payload_len": 36
+      }
+    },
+    {
+      "timestamp": "1773681924.015380000",
+      "src": "170.106.50.82",
+      "dst": "192.168.1.197",
+      "src_port": 32100,
+      "dst_port": 58366,
+      "raw": "f121000400000000",
+      "src_label": "Alibaba Cloud relay",
+      "dst_label": "Camera (working unit)",
+      "decoded": {
+        "cmd": "0x21",
+        "cmd_name": "DISCOVERY_ACK",
+        "payload_hex": "00000000",
+        "payload_len": 4
+      }
+    },
+    {
+      "timestamp": "1773681924.015445000",
+      "src": "170.106.50.82",
+      "dst": "192.168.1.197",
+      "src_port": 32100,
+      "dst_port": 58366,
+      "raw": "f140001000026c7d9d01a8c00000000000000000",
+      "src_label": "Alibaba Cloud relay",
+      "dst_label": "Camera (working unit)",
+      "decoded": {
+        "cmd": "0x40",
+        "cmd_name": "PUNCH_TO",
+        "payload_hex": "00026c7d9d01a8c00000000000000000",
+        "payload_len": 16,
+        "address": {
+          "ip": "192.168.1.157",
+          "port": 32108,
+          "note": "peer address for NAT punch-through"
+        }
+      }
+    },
+    {
+      "timestamp": "1773681924.015499000",
+      "src": "170.106.50.82",
+      "dst": "192.168.1.197",
+      "src_port": 32100,
+      "dst_port": 58366,
+      "raw": "f140001000026c7d4b1c7eae0000000000000000",
+      "src_label": "Alibaba Cloud relay",
+      "dst_label": "Camera (working unit)",
+      "decoded": {
+        "cmd": "0x40",
+        "cmd_name": "PUNCH_TO",
+        "payload_hex": "00026c7d4b1c7eae0000000000000000",
+        "payload_len": 16,
+        "address": {
+          "ip": "174.126.28.75",
+          "port": 32108,
+          "note": "peer address for NAT punch-through"
+        }
+      }
+    },
+    {
+      "timestamp": "1773681924.015568000",
+      "src": "170.106.50.82",
+      "dst": "192.168.1.197",
+      "src_port": 32100,
+      "dst_port": 58366,
+      "raw": "f121000400000000",
+      "src_label": "Alibaba Cloud relay",
+      "dst_label": "Camera (working unit)",
+      "decoded": {
+        "cmd": "0x21",
+        "cmd_name": "DISCOVERY_ACK",
+        "payload_hex": "00000000",
+        "payload_len": 4
+      }
+    },
+    {
+      "timestamp": "1773681924.015620000",
+      "src": "170.106.50.82",
+      "dst": "192.168.1.197",
+      "src_port": 32100,
+      "dst_port": 58366,
+      "raw": "f140001000026c7d9d01a8c00000000000000000",
+      "src_label": "Alibaba Cloud relay",
+      "dst_label": "Camera (working unit)",
+      "decoded": {
+        "cmd": "0x40",
+        "cmd_name": "PUNCH_TO",
+        "payload_hex": "00026c7d9d01a8c00000000000000000",
+        "payload_len": 16,
+        "address": {
+          "ip": "192.168.1.157",
+          "port": 32108,
+          "note": "peer address for NAT punch-through"
+        }
+      }
+    },
+    {
+      "timestamp": "1773681924.015646000",
+      "src": "170.106.50.82",
+      "dst": "192.168.1.197",
+      "src_port": 32100,
+      "dst_port": 58366,
+      "raw": "f140001000026c7d4b1c7eae0000000000000000",
+      "src_label": "Alibaba Cloud relay",
+      "dst_label": "Camera (working unit)",
+      "decoded": {
+        "cmd": "0x40",
+        "cmd_name": "PUNCH_TO",
+        "payload_hex": "00026c7d4b1c7eae0000000000000000",
+        "payload_len": 16,
+        "address": {
+          "ip": "174.126.28.75",
+          "port": 32108,
+          "note": "peer address for NAT punch-through"
+        }
+      }
+    }
+  ]
+}
